@@ -36,7 +36,7 @@ export const getYearX = (
 ): number => {
   const yearSpan = yearRange.max - yearRange.min;
   const progress = (year - yearRange.min) / yearSpan;
-  return 150 + progress * (canvasWidth * 5); // 拡張されたキャンバス幅
+  return 150 + progress * (canvasWidth * 2); // 拡張倍率を調整
 };
 
 /**
