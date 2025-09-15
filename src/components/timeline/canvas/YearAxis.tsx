@@ -1,69 +1,42 @@
+// src/components/timeline/canvas/YearAxis.tsx
+// 新しい座標システムを使った改良版
+
 import React from 'react';
-import { DateRange } from '@/types';
-import { useMemo } from 'react';
+import coordinateSystem from '../utils/coordinateSystem';
 
 interface YearAxisProps {
   position: 'top' | 'bottom';
-  dateRange: DateRange;
-  canvasOffset: { x: number; y: number };
-  zoomLevel: number;
+  screenWidth: number;
   onMouseDown: (e: React.MouseEvent) => void;
   onMouseMove: (e: React.MouseEvent) => void;
   onMouseUp: () => void;
   onMouseLeave: () => void;
 }
 
-// 年から基本X座標を計算（ズーム適用前）
-function getYearX(year: number, dateRange: DateRange, canvasWidth: number): number {
-  const yearSpan = dateRange.max - dateRange.min;
-  const progress = (year - dateRange.min) / yearSpan;
-  return 150 + progress * (canvasWidth * 2);
-}
-
 const YearAxis: React.FC<YearAxisProps> = ({
   position,
-  dateRange,
-  canvasOffset,
-  zoomLevel,
+  screenWidth,
   onMouseDown,
   onMouseMove,
   onMouseUp,
   onMouseLeave
 }) => {
-  const yearSpan = dateRange.max - dateRange.min;
+  // 座標システムから年ラベルを取得
+  const yearLabels = coordinateSystem.generateYearLabels(screenWidth);
   
-  // 表示する年のリストを計算
-  const yearsToShow = useMemo(() => {
-    const years = [];
-    for (let i = Math.floor(yearSpan / 100) + 1, index = 0; index < i; index++) {
-      const year = dateRange.min + index * 100;
-      const showYear = zoomLevel > 0.3 || Math.abs(year) % 100 === 0 || year === 0;
-      if (showYear) {
-        years.push(year);
-      }
-    }
-    return years;
-  }, [dateRange, yearSpan, zoomLevel]);
-
-  // 各年の表示座標を計算
-  const yearsWithPosition = useMemo(() => {
-    return yearsToShow.map(year => {
-      const baseX = getYearX(year, dateRange, 2000);
-      const displayX = (baseX * zoomLevel) + canvasOffset.x;
-      const isCurrentYear = year === new Date().getFullYear();
-      
-      return {
-        year,
-        displayX,
-        isCurrentYear,
-        label: year === 0 ? 'AD 0' : year < 0 ? `BC ${Math.abs(year)}` : year
-      };
-    });
-  }, [yearsToShow, dateRange, canvasOffset.x, zoomLevel]);
+  // 年の表示フォーマット
+  const formatYear = (year: number): string => {
+    if (year === 0) return 'AD 0';
+    if (year < 0) return `BC ${Math.abs(year)}`;
+    return year.toString();
+  };
+  
+  // 現在年の判定
+  const currentYear = new Date().getFullYear();
 
   return (
     <div
-      className={`absolute left-0 right-0 h-10 bg-gray-100 border-gray-300 z-30 flex items-center overflow-hidden ${
+      className={`absolute left-0 right-0 h-10 bg-gray-100 border-gray-300 z-30 flex items-center overflow-hidden select-none ${
         position === 'top' ? 'top-0 border-b' : 'bottom-0 border-t'
       }`}
       onMouseDown={onMouseDown}
@@ -71,23 +44,41 @@ const YearAxis: React.FC<YearAxisProps> = ({
       onMouseUp={onMouseUp}
       onMouseLeave={onMouseLeave}
     >
-      <div className="relative h-full flex items-center pointer-events-none">
-        {yearsWithPosition.map(({ year, displayX, isCurrentYear, label }) => (
-          <div
-            key={`${position}-${year}`}
-            className={`absolute text-xs font-medium ${
-              isCurrentYear ? 'text-red-600 font-bold' : 'text-gray-700'
-            }`}
-            style={{
-              left: displayX,
-              transform: 'translateX(-50%)', // 中央寄せ
-              fontSize: '12px' // 固定サイズ
-            }}
-          >
-            {label}
-          </div>
-        ))}
+      <div className="relative h-full flex items-center pointer-events-none w-full">
+        {yearLabels.map(({ year, screenX }) => {
+          const isCurrentYear = year === currentYear;
+          const isMajorYear = year % 100 === 0;
+          
+          return (
+            <div
+              key={`${position}-${year}`}
+              className={`absolute text-xs font-medium transition-opacity ${
+                isCurrentYear 
+                  ? 'text-red-600 font-bold' 
+                  : isMajorYear 
+                    ? 'text-gray-800 font-semibold' 
+                    : 'text-gray-600'
+              }`}
+              style={{
+                left: screenX,
+                transform: 'translateX(-50%)',
+                fontSize: isCurrentYear ? '13px' : isMajorYear ? '12px' : '11px',
+                zIndex: isCurrentYear ? 20 : isMajorYear ? 15 : 10,
+              }}
+              title={`${formatYear(year)}${isCurrentYear ? ' (現在)' : ''}`}
+            >
+              {formatYear(year)}
+            </div>
+          );
+        })}
       </div>
+      
+      {/* デバッグ情報（開発時のみ表示） */}
+      {process.env.NODE_ENV === 'development' && (
+        <div className="absolute right-2 top-1 text-xs text-gray-500 pointer-events-none">
+          {coordinateSystem.getDebugInfo()}
+        </div>
+      )}
     </div>
   );
 };

@@ -1,3 +1,6 @@
+// src/components/timeline/layers/EventLayer.tsx
+// 新しい座標システムを使った改良版
+
 import React, { useMemo, useState } from 'react';
 import { useAppContext } from '@/context/AppContext';
 import EventCard from '../ui/EventCard';
@@ -6,95 +9,100 @@ import { EventGroup } from '@/types';
 
 interface TimelineEventData {
   event: any;
-  x: number; // 基本X座標
-  y: number; // 基本Y座標
+  screenX: number;     // 画面上のX座標（すでに計算済み）
+  baseY: number;       // 基本Y座標
   timeline: any;
   color: string;
 }
 
-interface EventWithDisplayPosition extends TimelineEventData {
-  displayX: number; // 表示X座標
-  displayY: number; // 表示Y座標
-}
-
 interface EventLayerProps {
   eventData: TimelineEventData[];
-  canvasOffset: { x: number; y: number };
-  zoomLevel: number;
-  canvasSize: { width: number; height: number };
+  canvasHeight: number;
 }
 
-// 表示座標での重なり判定（ズームレベルに応じて閾値調整）
-function areEventsOverlappingDisplay(
-  event1: { displayX: number; displayY: number },
-  event2: { displayX: number; displayY: number },
+// 画面上での重なり判定（実際のカードサイズに基づく）
+function areEventsOverlappingOnScreen(
+  event1: { screenX: number; baseY: number },
+  event2: { screenX: number; baseY: number },
   zoomLevel: number
 ): boolean {
-  // より安定した閾値計算
-  const baseDistance = 120; // 基本距離を大きめに
-  const zoomFactor = Math.max(zoomLevel, 0.3); // 最小値を設定
-  const minDistance = baseDistance / zoomFactor;
+  // 同じ年表（baseY）でない場合は重ならない
+  if (Math.abs(event1.baseY - event2.baseY) > 10) {
+    return false;
+  }
   
-  const distance = Math.sqrt(
-    Math.pow(event1.displayX - event2.displayX, 2) + 
-    Math.pow(event1.displayY - event2.displayY, 2)
-  );
+  // 実際のカードサイズを考慮
+  const cardWidth = 160;  // EventCardの実際の幅
+  const cardHeight = 28;  // EventCardの実際の高さ
   
-  return distance < minDistance;
+  // X方向の重なり判定（カード幅の半分ずつで判定）
+  const xDistance = Math.abs(event1.screenX - event2.screenX);
+  const xOverlap = xDistance < cardWidth;
+  
+  // Y方向の重なり判定（高さを考慮）
+  const yDistance = Math.abs(event1.baseY - event2.baseY);
+  const yOverlap = yDistance < cardHeight;
+  
+  return xOverlap && yOverlap;
 }
 
-// 表示座標での重なりグループ化（同じY座標基準のイベントのみ）
-function groupOverlappingEventsWithDisplayCoords(
-  events: EventWithDisplayPosition[], 
-  zoomLevel: number
-): { groups: EventGroup[]; ungroupedEvents: EventWithDisplayPosition[] } {
+// 重なりグループ化（同じ年表内のみ）
+function groupOverlappingEvents(
+  events: TimelineEventData[]
+): { groups: EventGroup[]; ungroupedEvents: TimelineEventData[] } {
   const groups: EventGroup[] = [];
   const processed: Set<string> = new Set();
-  const ungroupedEvents: EventWithDisplayPosition[] = [];
+  const ungroupedEvents: TimelineEventData[] = [];
 
-  // 基本Y座標でグループ分け（同じ年表内のイベントのみ）
-  const eventsByBaseY = events.reduce((acc, item) => {
-    const yKey = Math.round(item.y); // 基本Y座標でグループ化
-    if (!acc[yKey]) acc[yKey] = [];
-    acc[yKey].push(item);
+  // 年表別にグループ分け
+  const eventsByTimeline = events.reduce((acc, item) => {
+    const timelineKey = item.timeline?.id || 'unassigned';
+    if (!acc[timelineKey]) acc[timelineKey] = [];
+    acc[timelineKey].push(item);
     return acc;
-  }, {} as Record<number, EventWithDisplayPosition[]>);
+  }, {} as Record<string, TimelineEventData[]>);
 
-  // 各Y座標グループ内で表示座標での重なり判定
-  Object.entries(eventsByBaseY).forEach(([yKey, yGroupEvents]) => {
-    for (const item of yGroupEvents) {
+  // 各年表内で重なり判定
+  Object.entries(eventsByTimeline).forEach(([timelineKey, timelineEvents]) => {
+    // X座標でソート（効率化）
+    const sortedEvents = [...timelineEvents].sort((a, b) => a.screenX - b.screenX);
+    
+    for (const item of sortedEvents) {
       if (processed.has(item.event.id)) continue;
 
       const overlappingEvents = [item];
       processed.add(item.event.id);
 
-      // 同じ基本Y座標の他のイベントと表示座標で重なり検査
-      for (const otherItem of yGroupEvents) {
+      // 近接するイベントのみチェック（効率化）
+      for (const otherItem of sortedEvents) {
         if (processed.has(otherItem.event.id)) continue;
+        
+        // X座標が離れすぎている場合はスキップ
+        if (Math.abs(otherItem.screenX - item.screenX) > 300) continue;
 
-        if (areEventsOverlappingDisplay(item, otherItem, zoomLevel)) {
+        if (areEventsOverlappingOnScreen(item, otherItem, 1.0)) {
           overlappingEvents.push(otherItem);
           processed.add(otherItem.event.id);
         }
       }
 
       if (overlappingEvents.length > 1) {
-        // 安定したグループID生成（イベントIDをソートして結合）
+        // 安定したグループID
         const sortedEventIds = overlappingEvents
           .map(e => e.event.id)
           .sort()
           .join('-');
-        const stableGroupId = `group-y${yKey}-${sortedEventIds.slice(0, 8)}`;
+        const stableGroupId = `group-${timelineKey}-${sortedEventIds.slice(0, 12)}`;
 
-        // グループの代表位置（最初のイベントの位置を基準）
+        // グループの代表位置（最初のイベント位置）
         const representativeEvent = overlappingEvents[0];
         
         groups.push({
           id: stableGroupId,
           events: overlappingEvents.map(e => e.event),
           position: { 
-            x: representativeEvent.displayX, 
-            y: representativeEvent.displayY, 
+            x: representativeEvent.screenX, 
+            y: representativeEvent.baseY, 
             tier: 1 
           },
           color: item.color,
@@ -111,9 +119,7 @@ function groupOverlappingEventsWithDisplayCoords(
 
 const EventLayer: React.FC<EventLayerProps> = ({
   eventData,
-  canvasOffset,
-  zoomLevel,
-  canvasSize
+  canvasHeight
 }) => {
   const { 
     selectedEventId, 
@@ -123,19 +129,15 @@ const EventLayer: React.FC<EventLayerProps> = ({
   
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
 
-  // 表示座標を計算（軽量な処理）
-  const eventsWithDisplayPosition = useMemo(() => {
-    return eventData.map(item => ({
-      ...item,
-      displayX: (item.x * zoomLevel) + canvasOffset.x,
-      displayY: (item.y * zoomLevel) + canvasOffset.y,
-    }));
-  }, [eventData, canvasOffset.x, canvasOffset.y, zoomLevel]);
-
-  // 重なり判定（描画直前、実際の表示座標で判定）
+  // 重なり判定とグループ化（効率的な実装）
   const { groups, ungroupedEvents } = useMemo(() => {
-    return groupOverlappingEventsWithDisplayCoords(eventsWithDisplayPosition, zoomLevel);
-  }, [eventsWithDisplayPosition, zoomLevel]);
+    // 画面外のイベントは除外（パフォーマンス向上）
+    const visibleEvents = eventData.filter(item => 
+      item.screenX >= -200 && item.screenX <= 1400 // 画面範囲＋余裕
+    );
+    
+    return groupOverlappingEvents(visibleEvents);
+  }, [eventData]);
 
   const handleGroupExpandToggle = (groupId: string) => {
     setExpandedGroups(prev => {
@@ -160,55 +162,55 @@ const EventLayer: React.FC<EventLayerProps> = ({
   return (
     <div
       className="absolute inset-0 pointer-events-none"
-      style={{
-        width: canvasSize.width * 5,
-        height: '150%',
-      }}
+      style={{ height: canvasHeight }}
     >
       {/* グループ化されたイベント */}
-      {groupsWithExpandedState.map(group => {
-        return (
-          <div key={group.id} className="pointer-events-auto">
-            <EventGroupCard
-              group={group}
-              zoomLevel={1} // 描画サイズは固定
-              onClick={() => {
-                console.log('Group clicked:', group.events.map(e => e.title));
-              }}
-              onEventClick={(eventId) => {
-                setSelectedEventId(eventId);
-                console.log('Event from group clicked:', eventId);
-              }}
-              onExpandToggle={handleGroupExpandToggle}
-            />
-          </div>
-        );
-      })}
+      {groupsWithExpandedState.map(group => (
+        <div key={group.id} className="pointer-events-auto">
+          <EventGroupCard
+            group={group}
+            zoomLevel={1} // UIサイズは固定
+            onClick={() => {
+              console.log('Group clicked:', group.events.map(e => e.title));
+            }}
+            onEventClick={(eventId) => {
+              setSelectedEventId(eventId);
+              console.log('Event from group clicked:', eventId);
+            }}
+            onExpandToggle={handleGroupExpandToggle}
+          />
+        </div>
+      ))}
 
       {/* 個別のイベント */}
-      {ungroupedEvents.map((item) => {
-        return (
-          <div key={`${item.event.id}-${item.timeline?.id || 'unassigned'}`} className="pointer-events-auto">
-            <EventCard
-              event={item.event}
-              timelineColor={item.color}
-              position={{ x: item.displayX, y: item.displayY, tier: 1 }}
-              isHighlighted={highlightedEvents.includes(item.event.id)}
-              onClick={() => {
-                setSelectedEventId(item.event.id);
-                console.log('Event clicked:', item.event.title);
-              }}
-              onDoubleClick={() => {
-                console.log('Event double-clicked for editing:', item.event.title);
-              }}
-              onDragStart={(event) => {
-                console.log('Drag started for event:', event.title);
-              }}
-              zoomLevel={1} // 描画サイズは固定
-            />
-          </div>
-        );
-      })}
+      {ungroupedEvents.map((item) => (
+        <div 
+          key={`${item.event.id}-${item.timeline?.id || 'unassigned'}`} 
+          className="pointer-events-auto"
+        >
+          <EventCard
+            event={item.event}
+            timelineColor={item.color}
+            position={{ 
+              x: item.screenX, 
+              y: item.baseY, 
+              tier: 1 
+            }}
+            isHighlighted={highlightedEvents.includes(item.event.id)}
+            onClick={() => {
+              setSelectedEventId(item.event.id);
+              console.log('Event clicked:', item.event.title);
+            }}
+            onDoubleClick={() => {
+              console.log('Event double-clicked for editing:', item.event.title);
+            }}
+            onDragStart={(event) => {
+              console.log('Drag started for event:', event.title);
+            }}
+            zoomLevel={1} // UIサイズは固定
+          />
+        </div>
+      ))}
     </div>
   );
 };

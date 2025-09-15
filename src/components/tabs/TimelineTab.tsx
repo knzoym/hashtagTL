@@ -1,4 +1,7 @@
-import React from 'react';
+// src/components/tabs/TimelineTab.tsx
+// 新しい座標システムを使った改良版
+
+import React, { useEffect, useRef } from 'react';
 import { useAppContext } from '@/context/AppContext';
 import SearchPanel from '../timeline/ui/SearchPanel';
 import AddEventFAB from '../timeline/ui/AddEventFAB';
@@ -13,38 +16,80 @@ import { getRelatedTags } from '../timeline/utils/renderUtils';
 
 const TimelineTab: React.FC = () => {
   const { searchQuery } = useAppContext();
+  const canvasContainerRef = useRef<HTMLDivElement>(null);
   
   // データフック
-  const { timelineGroups, unassignedEvents, allEventData, dateRange } = useTimelineData();
+  const { timelineGroups, unassignedEvents, allEventData, visibleYearRange } = useTimelineData();
   
   // アクションフック
   const {
     handleSearch,
     handleCreateTimeline,
     handleAddEvent,
-    handleTagClick
+    handleTagClick,
+    handleNavigateToYear
   } = useTimelineActions();
 
   // ナビゲーション
   const {
-    canvasOffset,
+    canvasRef,
     zoomLevel,
     canvasSize,
-    setZoomLevel,
+    isDragging,
     handleMouseDown,
     handleMouseMove,
     handleMouseUp,
     handleWheel,
-    isDragging
+    setZoomLevel,
+    navigateToYear,
+    resetView,
+    getDebugInfo,
+    getVisibleYearRange
   } = useTimelineNavigation();
+
+  // キャンバスサイズの更新
+  useEffect(() => {
+    const updateCanvasSize = () => {
+      if (canvasContainerRef.current) {
+        const rect = canvasContainerRef.current.getBoundingClientRect();
+        // 座標システムに画面サイズを通知（必要に応じて）
+        console.log('Canvas size updated:', rect.width, rect.height);
+      }
+    };
+
+    updateCanvasSize();
+    window.addEventListener('resize', updateCanvasSize);
+    return () => window.removeEventListener('resize', updateCanvasSize);
+  }, []);
 
   // 関連タグの計算
   const relatedTags = getRelatedTags(allEventData.map(item => item.event), searchQuery);
 
-  const extendedDateRange = { min: -5000, max: 5000 };
+  // 年表の高さ計算
+  const totalTimelineHeight = Math.max(600, (timelineGroups.length + 1) * 120 + 200);
+
+  // ズーム・パン状態の監視（デバッグ用）
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'r' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        resetView();
+      }
+      if (e.key === 'g' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        const year = prompt('移動したい年を入力してください:');
+        if (year && !isNaN(Number(year))) {
+          navigateToYear(Number(year));
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [resetView, navigateToYear]);
 
   return (
-    <div className="h-full flex flex-col bg-gray-50 relative">
+    <div className="h-full flex flex-col bg-gray-50 relative" ref={canvasContainerRef}>
       {/* Search Panel - Fixed position */}
       <div className="absolute top-4 left-4 z-40">
         <SearchPanel
@@ -62,13 +107,11 @@ const TimelineTab: React.FC = () => {
       </div>
 
       {/* Timeline Canvas */}
-      <div className="flex-1 relative overflow-hidden bg-gray-50">
+      <div className="flex-1 relative overflow-hidden bg-gray-50" ref={canvasRef}>
         {/* Fixed Year Headers */}
         <YearAxis 
           position="top"
-          dateRange={extendedDateRange}
-          canvasOffset={canvasOffset}
-          zoomLevel={zoomLevel}
+          screenWidth={canvasSize.width}
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
@@ -87,34 +130,26 @@ const TimelineTab: React.FC = () => {
         >
           {/* Grid Lines Layer */}
           <GridLines
-            dateRange={extendedDateRange}
-            canvasOffset={canvasOffset}
-            zoomLevel={zoomLevel}
-            canvasSize={canvasSize}
+            screenWidth={canvasSize.width}
+            screenHeight={totalTimelineHeight}
           />
 
           {/* Timeline Cards Layer */}
           <TimelineLayer
             timelines={timelineGroups.map(group => group.timeline)}
-            canvasOffset={canvasOffset}
-            zoomLevel={zoomLevel}
           />
 
           {/* Events Layer */}
           <EventLayer
             eventData={allEventData}
-            canvasOffset={canvasOffset}
-            zoomLevel={zoomLevel}
-            canvasSize={canvasSize}
+            canvasHeight={totalTimelineHeight}
           />
         </div>
 
         {/* Fixed Year Footer */}
         <YearAxis 
           position="bottom"
-          dateRange={extendedDateRange}
-          canvasOffset={canvasOffset}
-          zoomLevel={zoomLevel}
+          screenWidth={canvasSize.width}
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
@@ -136,9 +171,37 @@ const TimelineTab: React.FC = () => {
             (未分類: {unassignedEvents.length}件)
           </div>
           <div className="flex items-center space-x-4">
-            <span>期間: {dateRange.min}年 - {dateRange.max}年</span>
+            <span>表示範囲: {visibleYearRange.start}年 - {visibleYearRange.end}年</span>
+            <span className="text-xs font-mono">{getDebugInfo()}</span>
           </div>
         </div>
+        
+        {/* デバッグ操作（開発時のみ） */}
+        {process.env.NODE_ENV === 'development' && (
+          <div className="flex items-center space-x-2 mt-1 text-xs text-gray-500">
+            <button 
+              onClick={resetView}
+              className="px-2 py-1 bg-gray-200 rounded hover:bg-gray-300"
+            >
+              初期表示 (Ctrl+R)
+            </button>
+            <button 
+              onClick={() => navigateToYear(2000)}
+              className="px-2 py-1 bg-gray-200 rounded hover:bg-gray-300"
+            >
+              2000年へ
+            </button>
+            <button 
+              onClick={() => {
+                const year = prompt('移動したい年:');
+                if (year) navigateToYear(Number(year));
+              }}
+              className="px-2 py-1 bg-gray-200 rounded hover:bg-gray-300"
+            >
+              年移動 (Ctrl+G)
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

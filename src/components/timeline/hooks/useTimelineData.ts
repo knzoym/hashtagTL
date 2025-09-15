@@ -1,13 +1,16 @@
-import { useMemo } from 'react';
+// src/components/timeline/hooks/useTimelineData.ts
+// イベント座標の動的更新対応版
+
+import { useMemo, useEffect, useState } from 'react';
 import { useAppContext } from '@/context/AppContext';
-import { Event, Timeline, DateRange } from '@/types';
-import { getDateRangeForEvents } from '@/utils/dateUtils';
+import { Event, Timeline } from '@/types';
+import coordinateSystem from '../utils/coordinateSystem';
 import { getTimelineColor } from '../utils/renderUtils';
 
 interface TimelineEventData {
   event: Event;
-  x: number;
-  y: number;
+  screenX: number;      // 画面上のX座標（動的計算）
+  baseY: number;        // 基本Y座標
   timeline: Timeline | null;
   color: string;
 }
@@ -15,7 +18,7 @@ interface TimelineEventData {
 interface TimelineGroup {
   timeline: Timeline;
   events: TimelineEventData[];
-  yBase: number;
+  baseY: number;
   color: string;
 }
 
@@ -23,7 +26,7 @@ interface TimelineData {
   timelineGroups: TimelineGroup[];
   unassignedEvents: TimelineEventData[];
   allEventData: TimelineEventData[];
-  dateRange: DateRange;
+  visibleYearRange: { start: number; end: number };
 }
 
 // タグマッチング関数（OR条件）
@@ -31,39 +34,47 @@ function matchesTimeline(event: Event, timeline: Timeline): boolean {
   return timeline.tags.some(tag => event.hashtags.includes(tag));
 }
 
-// 年から X座標を計算
-function getYearX(year: number, dateRange: DateRange, canvasWidth: number): number {
-  const yearSpan = dateRange.max - dateRange.min;
-  const progress = (year - dateRange.min) / yearSpan;
-  return 150 + progress * (canvasWidth * 2);
-}
-
 export const useTimelineData = (): TimelineData => {
-  const {
-    events,
-    timelines,
-  } = useAppContext();
+  const { events, timelines } = useAppContext();
+  
+  // ズーム・パン変更を検知するための状態
+  const [lastZoom, setLastZoom] = useState(coordinateSystem.getZoomLevel());
+  const [lastPan, setLastPan] = useState(coordinateSystem.getPanOffset());
+  const [updateTrigger, setUpdateTrigger] = useState(0);
+  
+  // 座標変更を監視して再計算をトリガー
+  useEffect(() => {
+    const checkCoordinateChanges = () => {
+      const currentZoom = coordinateSystem.getZoomLevel();
+      const currentPan = coordinateSystem.getPanOffset();
+      
+      if (currentZoom !== lastZoom || currentPan !== lastPan) {
+        setLastZoom(currentZoom);
+        setLastPan(currentPan);
+        setUpdateTrigger(prev => prev + 1);
+      }
+    };
+    
+    // 高頻度での座標変更チェック（ズーム・パン中）
+    const interval = setInterval(checkCoordinateChanges, 50);
+    
+    return () => clearInterval(interval);
+  }, [lastZoom, lastPan]);
 
-  // 日付範囲の計算
-  const dateRange: DateRange = useMemo(() => 
-    getDateRangeForEvents(events),
-    [events]
-  );
-
-  // 基本座標のみ計算（ズーム・パン移動は考慮しない）
+  // 座標計算とデータ処理（ズーム・パン変更で再計算される）
   const processedData = useMemo(() => {
-    const canvasWidth = 2000;
-
+    const timelineHeight = 120;
+    
     // 1. 各年表のイベントグループを作成
     const timelineGroups: TimelineGroup[] = timelines.map((timeline, index) => {
       const matchingEvents = events.filter(event => matchesTimeline(event, timeline));
       const color = getTimelineColor(timeline.id);
-      const yBase = index * 120 + 60;
+      const baseY = index * timelineHeight + 60;
 
       const eventsWithPosition: TimelineEventData[] = matchingEvents.map(event => ({
         event,
-        x: getYearX(event.date_year, dateRange, canvasWidth), // 基本X座標のみ
-        y: yBase, // 基本Y座標のみ
+        screenX: coordinateSystem.yearToScreenX(event.date_year), // リアルタイム計算
+        baseY,
         timeline,
         color
       }));
@@ -71,7 +82,7 @@ export const useTimelineData = (): TimelineData => {
       return {
         timeline,
         events: eventsWithPosition,
-        yBase,
+        baseY,
         color
       };
     });
@@ -81,12 +92,13 @@ export const useTimelineData = (): TimelineData => {
       timelineGroups.flatMap(group => group.events.map(item => item.event.id))
     );
 
+    const unassignedBaseY = timelines.length * timelineHeight + 60;
     const unassignedEvents: TimelineEventData[] = events
       .filter(event => !assignedEventIds.has(event.id))
       .map(event => ({
         event,
-        x: getYearX(event.date_year, dateRange, canvasWidth), // 基本X座標のみ
-        y: 500, // 基本Y座標のみ
+        screenX: coordinateSystem.yearToScreenX(event.date_year), // リアルタイム計算
+        baseY: unassignedBaseY,
         timeline: null,
         color: '#9ca3af'
       }));
@@ -97,13 +109,20 @@ export const useTimelineData = (): TimelineData => {
       ...unassignedEvents
     ];
 
+    // 4. 現在表示中の年範囲を計算
+    const visibleStartYear = coordinateSystem.screenXToYear(0);
+    const visibleEndYear = coordinateSystem.screenXToYear(1200);
+
     return {
       timelineGroups,
       unassignedEvents,
       allEventData,
-      dateRange
+      visibleYearRange: {
+        start: Math.floor(visibleStartYear),
+        end: Math.ceil(visibleEndYear)
+      }
     };
-  }, [events, timelines, dateRange]); // zoomLevel依存を削除
+  }, [events, timelines, updateTrigger]); // updateTriggerで座標変更時に再計算
 
   return processedData;
 };
@@ -134,10 +153,15 @@ export const useTimelineActions = () => {
     handleSearch(tag);
   };
 
+  const handleNavigateToYear = (year: number) => {
+    coordinateSystem.centerOnYear(year, 600);
+  };
+
   return {
     handleSearch,
     handleCreateTimeline,
     handleAddEvent,
-    handleTagClick
+    handleTagClick,
+    handleNavigateToYear
   };
 };
