@@ -1,9 +1,10 @@
 // src/components/timeline/utils/coordinateSystem.ts
-// シンプルな関数ベースの座標システム
+// 縦方向パン対応版座標システム
 
 // 座標システムの状態
 let zoomLevel = 1.0;
 let panOffsetX = 0;
+let panOffsetY = 0;
 
 // 定数設定
 const REFERENCE_YEAR = 2000;        // 基準年
@@ -29,6 +30,20 @@ export function screenXToYear(screenX: number): number {
 }
 
 /**
+ * Y座標変換（縦方向パン対応）
+ */
+export function applyYOffset(baseY: number): number {
+  return baseY + panOffsetY;
+}
+
+/**
+ * スクリーンY座標から基本Y座標を逆算
+ */
+export function screenYToBaseY(screenY: number): number {
+  return screenY - panOffsetY;
+}
+
+/**
  * ズームレベルを設定（焦点座標を維持）
  */
 export function setZoom(newZoom: number, focusScreenX?: number): void {
@@ -48,17 +63,47 @@ export function setZoom(newZoom: number, focusScreenX?: number): void {
 }
 
 /**
- * パンオフセットを設定
+ * X軸パンオフセットを設定
  */
-export function setPan(offsetX: number): void {
-  panOffsetX = Math.max(-50000, Math.min(50000, offsetX)); // 制限を設ける
+export function setPanX(offsetX: number): void {
+  panOffsetX = Math.max(-50000, Math.min(50000, offsetX));
 }
 
 /**
- * パンオフセットを相対的に変更
+ * Y軸パンオフセットを設定
  */
-export function adjustPan(deltaX: number): void {
-  setPan(panOffsetX + deltaX);
+export function setPanY(offsetY: number): void {
+  panOffsetY = Math.max(-10000, Math.min(10000, offsetY));
+}
+
+/**
+ * 両軸のパンオフセットを設定
+ */
+export function setPan(offsetX: number, offsetY: number): void {
+  setPanX(offsetX);
+  setPanY(offsetY);
+}
+
+/**
+ * X軸パンオフセットを相対的に変更
+ */
+export function adjustPanX(deltaX: number): void {
+  setPanX(panOffsetX + deltaX);
+}
+
+/**
+ * Y軸パンオフセットを相対的に変更
+ */
+export function adjustPanY(deltaY: number): void {
+  setPanY(panOffsetY + deltaY);
+}
+
+/**
+ * 両軸パンオフセットを相対的に変更
+ */
+export function adjustPan(deltaX: number, deltaY: number): void {
+  adjustPanX(deltaX);
+  adjustPanY(deltaY);
 }
 
 /**
@@ -66,7 +111,7 @@ export function adjustPan(deltaX: number): void {
  */
 export function centerOnYear(year: number, screenCenterX: number): void {
   const targetX = yearToScreenX(year);
-  adjustPan(screenCenterX - targetX);
+  adjustPanX(screenCenterX - targetX);
 }
 
 /**
@@ -75,6 +120,7 @@ export function centerOnYear(year: number, screenCenterX: number): void {
 export function resetView(): void {
   zoomLevel = 1.0;
   panOffsetX = 0;
+  panOffsetY = 0;
 }
 
 /**
@@ -84,8 +130,16 @@ export function getZoomLevel(): number {
   return zoomLevel;
 }
 
-export function getPanOffset(): number {
+export function getPanOffsetX(): number {
   return panOffsetX;
+}
+
+export function getPanOffsetY(): number {
+  return panOffsetY;
+}
+
+export function getPanOffset(): { x: number; y: number } {
+  return { x: panOffsetX, y: panOffsetY };
 }
 
 export function getPixelsPerYear(): number {
@@ -186,7 +240,7 @@ export function getDebugInfo(): string {
   const pixelsPerYear = getPixelsPerYear();
   return [
     `Zoom: ${(zoomLevel * 100).toFixed(0)}%`,
-    `Pan: ${panOffsetX.toFixed(0)}px`,
+    `Pan: X${panOffsetX.toFixed(0)}, Y${panOffsetY.toFixed(0)}`,
     `Scale: ${pixelsPerYear.toFixed(2)}px/year`
   ].join(' | ');
 }
@@ -195,12 +249,20 @@ export function getDebugInfo(): string {
 const coordinateSystem = {
   yearToScreenX,
   screenXToYear,
+  applyYOffset,
+  screenYToBaseY,
   setZoom,
   setPan,
+  setPanX,
+  setPanY,
   adjustPan,
+  adjustPanX,
+  adjustPanY,
   centerOnYear,
   resetView,
   getZoomLevel,
+  getPanOffsetX,
+  getPanOffsetY,
   getPanOffset,
   getPixelsPerYear,
   generateYearLabels,

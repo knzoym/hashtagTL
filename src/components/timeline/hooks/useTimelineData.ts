@@ -1,5 +1,5 @@
 // src/components/timeline/hooks/useTimelineData.ts
-// イベント座標の動的更新対応版
+// 未分類イベント対応版
 
 import { useMemo, useEffect, useState } from 'react';
 import { useAppContext } from '@/context/AppContext';
@@ -48,7 +48,7 @@ export const useTimelineData = (): TimelineData => {
       const currentZoom = coordinateSystem.getZoomLevel();
       const currentPan = coordinateSystem.getPanOffset();
       
-      if (currentZoom !== lastZoom || currentPan !== lastPan) {
+      if (currentZoom !== lastZoom || currentPan.x !== lastPan.x || currentPan.y !== lastPan.y) {
         setLastZoom(currentZoom);
         setLastPan(currentPan);
         setUpdateTrigger(prev => prev + 1);

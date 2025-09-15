@@ -20,30 +20,22 @@ interface EventLayerProps {
   canvasHeight: number;
 }
 
-// 画面上での重なり判定（実際のカードサイズに基づく）
+// 画面上での重なり判定（より安定した実装）
 function areEventsOverlappingOnScreen(
   event1: { screenX: number; baseY: number },
   event2: { screenX: number; baseY: number },
   zoomLevel: number
 ): boolean {
   // 同じ年表（baseY）でない場合は重ならない
-  if (Math.abs(event1.baseY - event2.baseY) > 10) {
+  if (Math.abs(event1.baseY - event2.baseY) > 5) {
     return false;
   }
   
-  // 実際のカードサイズを考慮
-  const cardWidth = 160;  // EventCardの実際の幅
-  const cardHeight = 28;  // EventCardの実際の高さ
-  
-  // X方向の重なり判定（カード幅の半分ずつで判定）
+  // X方向の距離をチェック
   const xDistance = Math.abs(event1.screenX - event2.screenX);
-  const xOverlap = xDistance < cardWidth;
+  const minXDistance = Math.max(100, 200 / Math.max(zoomLevel, 0.5)); // ズームに応じて調整
   
-  // Y方向の重なり判定（高さを考慮）
-  const yDistance = Math.abs(event1.baseY - event2.baseY);
-  const yOverlap = yDistance < cardHeight;
-  
-  return xOverlap && yOverlap;
+  return xDistance < minXDistance;
 }
 
 // 重なりグループ化（同じ年表内のみ）

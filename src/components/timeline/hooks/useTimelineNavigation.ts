@@ -1,10 +1,12 @@
 // src/components/timeline/hooks/useTimelineNavigation.ts
-// シンプルな座標システムを使った改良版
+// 縦横両方向パン対応版
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   yearToScreenX,
   screenXToYear,
+  applyYOffset,
+  screenYToBaseY,
   setZoom,
   setPan,
   getPanOffset,
@@ -29,7 +31,7 @@ export const useTimelineNavigation = () => {
   });
   
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
-  const [initialPanOffset, setInitialPanOffset] = useState(0);
+  const [initialPanOffset, setInitialPanOffset] = useState({ x: 0, y: 0 });
 
   // 初期化：画面中央に現在年（2024年）を表示
   useEffect(() => {
@@ -56,15 +58,18 @@ export const useTimelineNavigation = () => {
     setInitialPanOffset(getPanOffset());
   }, []);
 
-  // ドラッグ中
+  // ドラッグ中（縦横両方向対応）
   const handleMouseMove = useCallback((e: React.MouseEvent) => {
     if (state.isDragging) {
       const deltaX = e.clientX - dragStart.x;
-      const newPanOffset = initialPanOffset + deltaX;
+      const deltaY = e.clientY - dragStart.y;
       
-      setPan(newPanOffset);
+      const newPanOffsetX = initialPanOffset.x + deltaX;
+      const newPanOffsetY = initialPanOffset.y + deltaY;
+      
+      setPan(newPanOffsetX, newPanOffsetY);
     }
-  }, [state.isDragging, dragStart.x, initialPanOffset]);
+  }, [state.isDragging, dragStart.x, dragStart.y, initialPanOffset]);
 
   // ドラッグ終了
   const handleMouseUp = useCallback(() => {
@@ -74,6 +79,13 @@ export const useTimelineNavigation = () => {
   // ホイールズーム（応答性を改善）
   const handleWheel = useCallback((e: React.WheelEvent) => {
     e.preventDefault();
+
+    // Shiftキーが押されている場合は縦スクロール
+    if (e.shiftKey) {
+      const panOffset = getPanOffset();
+      setPan(panOffset.x, panOffset.y + e.deltaY);
+      return;
+    }
 
     // ズームレベルに応じてズーム速度を調整
     const currentZoom = getZoomLevel();
@@ -166,8 +178,10 @@ export const useTimelineNavigation = () => {
     getDebugInfo: getDebugInfoHandler,
     getVisibleYearRange,
     
-    // 座標変換（直接関数から取得）
+    // 座標変換（縦方向パン対応）
     yearToScreenX,
     screenXToYear,
+    applyYOffset,
+    screenYToBaseY,
   };
 };
